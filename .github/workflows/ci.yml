@@ -31,6 +31,9 @@ jobs:
       - uses: docker/setup-docker-action@v5
         with:
           daemon-config: '{"features": {"containerd-snapshotter": true}}'
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
       - name: Install hf containers
         run: |
           curl -fsSL https://hf.co/cli/install.sh | bash
@@ -39,4 +42,7 @@ jobs:
       - name: Build and publish image
         env:
           HF_OIDC_RESOURCE: containers/julien-c/epub
-        run: hf containers build -t "cr.hf.co/julien-c/epub:${GITHUB_SHA}" .
+        run: >-
+          hf containers build --platform linux/amd64,linux/arm64
+          -t "cr.hf.co/julien-c/epub:${GITHUB_SHA}"
+          -t cr.hf.co/julien-c/epub:latest .
