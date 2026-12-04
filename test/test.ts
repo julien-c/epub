@@ -1,6 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { EPub } from "../epub.ts";
+
+it("prints CLI help for --help and -h", () => {
+	for (const flag of ["--help", "-h"]) {
+		const help = execFileSync(process.execPath, ["--experimental-strip-types", "cli.ts", flag], {
+			encoding: "utf8",
+		});
+		assert.match(help, /^Usage: epub /);
+		assert.match(help, /epub example\/alice\.epub/);
+		assert.match(help, /epub https:\/\//);
+	}
+});
 
 describe("EPub", () => {
 	it("init", () => {

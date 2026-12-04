@@ -22,8 +22,19 @@ function htmlToText(html: string): string {
 }
 
 const arg = process.argv[2];
+const usage = "Usage: epub <file.epub | url>";
+if (arg === "--help" || arg === "-h") {
+	console.log(`${usage}
+
+  -h, --help  Show this help and exit.
+
+Examples:
+  epub example/alice.epub
+  epub https://github.com/progit/progit2/releases/download/2.1.449/progit.epub`);
+	process.exit(0);
+}
 if (!arg) {
-	console.error("Usage: epub <file.epub | url>");
+	console.error(usage);
 	process.exit(1);
 }
 
