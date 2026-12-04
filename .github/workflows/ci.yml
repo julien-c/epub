@@ -17,3 +17,26 @@ jobs:
       - run: npm run format:check
       - run: npm run lint:check
       - run: npm test
+
+  # https://huggingface.co/docs/hub/main/en/containers#pushing-from-github-actions
+  publish-image:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: '{"features": {"containerd-snapshotter": true}}'
+      - name: Install hf containers
+        run: |
+          curl -fsSL https://hf.co/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/hf" extensions install hf-containers
+      - name: Build and publish image
+        env:
+          HF_OIDC_RESOURCE: containers/julien-c/epub
+        run: hf containers build -t "cr.hf.co/julien-c/epub:${GITHUB_SHA}" .
