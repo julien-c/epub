@@ -40,9 +40,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/hf" extensions install hf-containers
       - name: Build and publish image
+        shell: bash
         env:
           HF_OIDC_RESOURCE: containers/julien-c/epub
         run: >-
           hf containers build --platform linux/amd64,linux/arm64
-          -t "cr.hf.co/julien-c/epub:${GITHUB_SHA}"
+          -t "cr.hf.co/julien-c/epub:sha-${GITHUB_SHA:0:12}"
           -t cr.hf.co/julien-c/epub:latest .
