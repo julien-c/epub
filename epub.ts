@@ -2,22 +2,24 @@ import { readFile } from "node:fs/promises";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import JSZip from "jszip";
 
-const xmlParser = new XMLParser({
+const xmlParserOptions = {
 	ignoreAttributes: false,
 	attributeNamePrefix: "@_",
 	ignoreDeclaration: true,
-});
+};
+const xmlParser = new XMLParser(xmlParserOptions);
+const ncxParser = new XMLParser({ ...xmlParserOptions, parseTagValue: false });
 
 /**
  * Parse XML string, validate it, strip the root element, and return the children.
  */
-function parseXml(xml: string): Record<string, unknown> {
+function parseXml(xml: string, parser = xmlParser): Record<string, unknown> {
 	const validation = XMLValidator.validate(xml);
 	if (validation !== true) {
 		const e = validation.err;
 		throw new Error(`${e.msg}\nLine: ${e.line}\nColumn: ${e.col}\nChar: `);
 	}
-	const raw = xmlParser.parse(xml) as Record<string, unknown>;
+	const raw = parser.parse(xml) as Record<string, unknown>;
 	// Strip root element (equivalent to xml2js explicitRoot: false)
 	const keys = Object.keys(raw);
 	if (keys.length === 1) {
@@ -416,7 +418,7 @@ export class EPub {
 		const xml = data.toString("utf-8");
 		let result: Record<string, unknown>;
 		try {
-			result = parseXml(xml);
+			result = parseXml(xml, ncxParser);
 		} catch (err) {
 			throw new Error(
 				"Parsing container XML failed in TOC: " +
