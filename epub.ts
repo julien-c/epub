@@ -6,9 +6,39 @@ const xmlParserOptions = {
 	ignoreAttributes: false,
 	attributeNamePrefix: "@_",
 	ignoreDeclaration: true,
+	// keep text as written (e.g. an ISBN with a leading zero or a TOC title "0029")
+	parseTagValue: false,
+	// decode numeric character references such as &#169;
+	htmlEntities: true,
 };
 const xmlParser = new XMLParser(xmlParserOptions);
-const ncxParser = new XMLParser({ ...xmlParserOptions, parseTagValue: false });
+
+/** Decode a percent-encoded URL path, returning it unchanged if it is not valid. */
+function decodePath(path: string): string {
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path;
+	}
+}
+
+/**
+ * Resolve a relative URL path against a list of directory segments and
+ * normalize "." and ".." segments.
+ */
+function resolvePath(base: string[], relative: string): string {
+	const out: string[] = [];
+	// a path starting with "/" is relative to the container root
+	const start = relative.startsWith("/") ? [] : base;
+	for (const segment of start.concat(relative.split("/"))) {
+		if (segment === "..") {
+			out.pop();
+		} else if (segment !== "." && segment !== "") {
+			out.push(segment);
+		}
+	}
+	return out.join("/");
+}
 
 /**
  * Parse XML string, validate it, strip the root element, and return the children.
@@ -170,7 +200,8 @@ export class EPub {
 	}
 
 	private async _readFile(name: string): Promise<Buffer> {
-		const file = this.zip.file(name);
+		// manifest and NCX hrefs are URLs, while ZIP entry names are not percent-encoded
+		const file = this.zip.file(name) || this.zip.file(decodePath(name));
 		if (!file) {
 			throw new Error(`Entry not found: ${name}`);
 		}
@@ -411,14 +442,14 @@ export class EPub {
 
 		const idList: Record<string, string> = {};
 		for (const key of Object.keys(this.manifest)) {
-			idList[this.manifest[key].href as string] = key;
+			idList[decodePath(this.manifest[key].href as string)] = key;
 		}
 
 		const data = await this._readFile(tocHref);
 		const xml = data.toString("utf-8");
 		let result: Record<string, unknown>;
 		try {
-			result = parseXml(xml, ncxParser);
+			result = parseXml(xml);
 		} catch (err) {
 			throw new Error(
 				"Parsing container XML failed in TOC: " +
@@ -467,14 +498,13 @@ export class EPub {
 				let element: TocElement = { level, order, title, id: "", href: "" };
 
 				if (href) {
-					href = path.concat([href]).join("/");
+					href = resolvePath(path, href);
 					element.href = href;
 
-					if (idList[element.href]) {
-						element = this.manifest[idList[element.href]] as ManifestItem & TocElement;
-						element.title = title;
-						element.order = order;
-						element.level = level;
+					const manifestId = idList[decodePath(href)];
+					if (manifestId) {
+						// copy, so that several navPoints pointing to one file stay distinct
+						element = { ...this.manifest[manifestId], title, order, level };
 					} else {
 						element.href = href;
 						element.id = String(item["@_id"] || "").trim();
@@ -495,7 +525,8 @@ export class EPub {
 	async getChapter(id: string): Promise<string> {
 		const str = await this.getChapterRaw(id);
 
-		const path = (this.rootFile as string).split("/");
+		// relative URLs in a content document resolve against that document
+		const path = this.manifest[id].href.split("/");
 		path.pop();
 		const keys = Object.keys(this.manifest);
 
@@ -521,11 +552,11 @@ export class EPub {
 
 		// replace images
 		s = s.replace(/(\ssrc\s*=\s*["']?)([^"'\s>]*?)(["'\s>])/g, (_o, a, b, c) => {
-			const img = path.concat([b]).join("/").trim();
+			const img = resolvePath(path, b.trim());
 			let element: Record<string, unknown> | undefined;
 
 			for (const k of keys) {
-				if (this.manifest[k].href === img) {
+				if (decodePath(this.manifest[k].href) === decodePath(img)) {
 					element = this.manifest[k];
 					break;
 				}
@@ -540,16 +571,15 @@ export class EPub {
 		// replace links
 		s = s.replace(/(\shref\s*=\s*["']?)([^"'\s>]*?)(["'\s>])/g, (_o, a, b, c) => {
 			const linkparts = b ? b.split("#") : [];
-			let link = linkparts.length
-				? path
-						.concat([linkparts.shift() || ""])
-						.join("/")
-						.trim()
-				: "";
+			const target = (linkparts.shift() || "").trim();
+			let link = target ? resolvePath(path, target) : "";
 			let element: Record<string, unknown> | undefined;
 
 			for (const k of keys) {
-				if ((this.manifest[k].href as string).split("#")[0] === link) {
+				if (
+					link &&
+					decodePath((this.manifest[k].href as string).split("#")[0]) === decodePath(link)
+				) {
 					element = this.manifest[k];
 					break;
 				}
