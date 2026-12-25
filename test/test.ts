@@ -118,4 +118,89 @@ describe("EPub", () => {
 		}
 		assert.fail("should not get here");
 	});
+
+	it("does not report font obfuscation as DRM", async () => {
+		const book = async (encryption?: string) => {
+			const zip = new JSZip();
+			zip.file("mimetype", "application/epub+zip");
+			zip.file(
+				"META-INF/container.xml",
+				`<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+					<rootfiles>
+						<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/>
+					</rootfiles>
+				</container>`,
+			);
+			if (encryption) {
+				zip.file("META-INF/encryption.xml", encryption);
+			}
+			zip.file(
+				"book.opf",
+				`<package version="2.0" unique-identifier="uid" xmlns="http://www.idpf.org/2007/opf">
+					<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+						<dc:title>Example</dc:title>
+						<dc:language>en</dc:language>
+						<dc:identifier id="uid">example</dc:identifier>
+					</metadata>
+					<manifest>
+						<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+						<item id="font" href="font.otf" media-type="application/vnd.ms-opentype"/>
+					</manifest>
+					<spine><itemref idref="chapter"/></spine>
+				</package>`,
+			);
+			zip.file("chapter.xhtml", "<html><body><p>Example</p></body></html>");
+			zip.file("font.otf", "font");
+			const epub = new EPub(await zip.generateAsync({ type: "nodebuffer" }));
+			await epub.parse();
+			return epub.hasDRM();
+		};
+		const encrypted = (...algorithms: string[]) =>
+			`<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+				xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+				${algorithms
+					.map(
+						(algorithm, i) => `<enc:EncryptedData>
+							<enc:EncryptionMethod Algorithm="${algorithm}"/>
+							<enc:CipherData><enc:CipherReference URI="${i ? "chapter.xhtml" : "font.otf"}"/></enc:CipherData>
+						</enc:EncryptedData>`,
+					)
+					.join("")}
+			</encryption>`;
+
+		assert.equal(await book(), false);
+		// fonts obfuscated as the OCF specification describes, and as Adobe does
+		assert.equal(await book(encrypted("http://www.idpf.org/2008/embedding")), false);
+		assert.equal(await book(encrypted("http://ns.adobe.com/pdf/enc#RC")), false);
+		assert.equal(
+			await book(
+				`<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+					<EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+						<EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+						<CipherData><CipherReference URI="font.otf"/></CipherData>
+					</EncryptedData>
+				</encryption>`,
+			),
+			false,
+		);
+		// content encrypted with a key is DRM, with or without obfuscated fonts
+		assert.equal(await book(encrypted("http://www.w3.org/2001/04/xmlenc#aes128-cbc")), true);
+		assert.equal(
+			await book(
+				encrypted(
+					"http://www.idpf.org/2008/embedding",
+					"http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+				),
+			),
+			true,
+		);
+		// anything that is not one encryption root counts as DRM, so content is never missed
+		const aes = encrypted("http://www.w3.org/2001/04/xmlenc#aes128-cbc");
+		const fonts = encrypted("http://www.idpf.org/2008/embedding");
+		assert.equal(await book(`<?xml version="1.0"?><?foo bar?>${aes}`), true);
+		assert.equal(await book(fonts.replace(/(<\/?)encryption\b/g, "$1rights")), true);
+		assert.equal(await book("<encryption"), true);
+		// a processing instruction before the root does not change the answer
+		assert.equal(await book(`<?xml version="1.0"?><?foo bar?>${fonts}`), false);
+	});
 });
