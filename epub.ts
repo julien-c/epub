@@ -64,6 +64,29 @@ function asArray<T>(val: T | T[] | undefined): T[] {
 	return Array.isArray(val) ? val : [val];
 }
 
+/** Children of a parsed element with this local name, whatever their namespace prefix. */
+function childrenNamed(obj: unknown, name: string): Record<string, unknown>[] {
+	if (typeof obj !== "object" || obj == null) {
+		return [];
+	}
+	const out: Record<string, unknown>[] = [];
+	for (const [key, val] of Object.entries(obj)) {
+		if (key.split(":").pop() === name) {
+			out.push(...(asArray(val) as Record<string, unknown>[]));
+		}
+	}
+	return out;
+}
+
+/**
+ * Font obfuscation algorithms. encryption.xml lists obfuscated fonts too, but
+ * these only stop a font from being copied out of the book; the book is not encrypted.
+ */
+const FONT_OBFUSCATION = new Set([
+	"http://www.idpf.org/2008/embedding",
+	"http://ns.adobe.com/pdf/enc#RC",
+]);
+
 export interface ManifestItem {
 	id: string;
 	href: string;
@@ -128,6 +151,7 @@ export class EPub {
 	version: string = "2.0";
 
 	zip!: JSZip;
+	private drm = false;
 	containerFile: string | false = false;
 	mimeFile: string | false = false;
 	rootFile: string | false = false;
@@ -157,8 +181,10 @@ export class EPub {
 		this.spine = { toc: false, contents: [] };
 		this.flow = [];
 		this.toc = [];
+		this.drm = false;
 
 		await this._open();
+		this.drm = await this._checkEncryption();
 		await this._checkMimeType();
 		await this._getRootFiles();
 		const rootfileData = await this._handleRootFile();
@@ -611,8 +637,37 @@ export class EPub {
 		return data;
 	}
 
+	private async _checkEncryption(): Promise<boolean> {
+		if (!this.zip.file("META-INF/encryption.xml")) {
+			return false;
+		}
+		// an encryption.xml that cannot be read may still encrypt the content,
+		// so anything but a valid file with one encryption root counts as DRM
+		let roots: Record<string, unknown>[];
+		try {
+			const xml = (await this._readFile("META-INF/encryption.xml")).toString("utf-8");
+			if (XMLValidator.validate(xml) !== true) {
+				return true;
+			}
+			roots = childrenNamed(xmlParser.parse(xml), "encryption");
+		} catch {
+			return true;
+		}
+		if (roots.length !== 1) {
+			return true;
+		}
+		return childrenNamed(roots[0], "EncryptedData").some((data) => {
+			const method = childrenNamed(data, "EncryptionMethod")[0];
+			return !FONT_OBFUSCATION.has(String(method?.["@_Algorithm"]).trim());
+		});
+	}
+
+	/**
+	 * Whether the book has encrypted content. Obfuscated fonts alone are not DRM.
+	 * The result is only meaningful after parse() has resolved.
+	 */
 	hasDRM(): boolean {
-		return this.zip.file("META-INF/encryption.xml") !== null;
+		return this.drm;
 	}
 }
 
